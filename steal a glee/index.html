@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Glee: Sectionals Showdown</title>
+    <style>
+        :root {
+            --mckinley-red: #8B0000;
+            --mckinley-gold: #FFD700;
+            --mckinley-green: #004e2e;
+        }
+
+        body {
+            background-color: var(--mckinley-green);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: 'Arial Black', sans-serif;
+            color: white;
+            overflow: hidden;
+        }
+
+        .hud {
+            display: flex;
+            gap: 30px;
+            padding: 15px;
+            background: var(--mckinley-red);
+            width: 100%;
+            justify-content: center;
+            border-bottom: 5px solid var(--mckinley-gold);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+        }
+
+        .stat-box {
+            background: rgba(0,0,0,0.3);
+            padding: 5px 15px;
+            border-radius: 5px;
+            border: 1px solid var(--mckinley-gold);
+        }
+
+        #game-wrapper {
+            position: relative;
+            margin-top: 20px;
+        }
+
+        canvas {
+            background: #fff;
+            background-image: radial-gradient(#ccc 1px, transparent 1px);
+            background-size: 20px 20px;
+            border: 8px solid var(--mckinley-red);
+            border-radius: 10px;
+            cursor: crosshair;
+        }
+
+        /* Shop & Overlay Styling */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            border-radius: 10px;
+            z-index: 10;
+        }
+
+        .menu-btn {
+            background: var(--mckinley-red);
+            color: white;
+            border: 3px solid var(--mckinley-gold);
+            padding: 15px 30px;
+            margin: 10px;
+            font-family: 'Arial Black';
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .menu-btn:hover { background: var(--mckinley-gold); color: var(--mckinley-red); }
+
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="hud">
+    <div class="stat-box">CASH: $<span id="cash">0</span></div>
+    <div class="stat-box">REPUTATION: <span id="rep">0</span></div>
+    <div class="stat-box">MULTIPLIER: x<span id="mult">1.0</span></div>
+</div>
+
+<div id="game-wrapper">
+    <div id="start-screen" class="overlay">
+        <h1 style="color: var(--mckinley-gold); -webkit-text-stroke: 1px black;">CHOOSE YOUR CHARACTER</h1>
+        <div style="display:flex;">
+            <button class="menu-btn" onclick="startGame('Rachel')">RACHEL<br><small>(Fast +10%)</small></button>
+            <button class="menu-btn" onclick="startGame('Finn')">FINN<br><small>(More Health)</small></button>
+            <button class="menu-btn" onclick="startGame('Kurt')">KURT<br><small>(High Rep Gain)</small></button>
+        </div>
+    </div>
+
+    <div id="shop-screen" class="overlay hidden">
+        <h1 style="color: var(--mckinley-gold);">CHOIR ROOM SHOP</h1>
+        <button class="menu-btn" onclick="buyUpgrade('speed')">Vocal Coaching ($100)<br><small>+Speed</small></button>
+        <button class="menu-btn" onclick="buyUpgrade('mult')">Gold Star ($250)<br><small>+2x Multiplier</small></button>
+        <button class="menu-btn" id="resume-btn" onclick="toggleShop()">RESUME PERFORMANCE</button>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+</div>
+
+<p style="margin-top:10px;">[P] Shop | [Arrows/WASD] Move | Don't let Sue Sylvester touch you!</p>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- GAME CONFIG ---
+let gameState = "MENU";
+let cash = 0;
+let reputation = 0;
+let multiplier = 1.0;
+let currentCharacter = null;
+
+const player = { x: 400, y: 250, size: 25, speed: 4, color: '#8B0000', label: '' };
+const keys = {};
+
+// NPCs & Objects
+let rivals = [];
+let items = [];
+let trophy = { x: 0, y: 0, active: true, holder: null }; // Holder can be 'player', 'rival', or null
+
+// --- INITIALIZATION ---
+function startGame(char) {
+    currentCharacter = char;
+    player.label = char[0]; // R, F, or K
+    if(char === 'Rachel') player.speed = 5.5;
+    if(char === 'Kurt') multiplier = 1.5;
+    
+    document.getElementById("start-screen").classList.add("hidden");
+    spawnInitialWorld();
+    gameState = "PLAYING";
+    requestAnimationFrame(gameLoop);
+}
+
+function spawnInitialWorld() {
+    // Spawn Rivals (Sue Sylvester bots)
+    rivals = [
+        { x: 100, y: 100, size: 30, speed: 2, label: 'SUE', color: '#004e2e', dx: 1, dy: 1 },
+        { x: 700, y: 400, size: 30, speed: 3, label: 'SUE', color: '#004e2e', dx: -1, dy: -1 }
+    ];
+    // Spawn Trophy
+    trophy.x = 400;
+    trophy.y = 100;
+    // Spawn Items
+    for(let i=0; i<5; i++) spawnItem();
+}
+
+// --- CORE LOGIC ---
+function update() {
+    if (gameState !== "PLAYING") return;
+
+    // Move Player
+    if ((keys["ArrowUp"] || keys["KeyW"]) && player.y > 0) player.y -= player.speed;
+    if ((keys["ArrowDown"] || keys["KeyS"]) && player.y < canvas.height - player.size) player.y += player.speed;
+    if ((keys["ArrowLeft"] || keys["KeyA"]) && player.x > 0) player.x -= player.speed;
+    if ((keys["ArrowRight"] || keys["KeyD"]) && player.x < canvas.width - player.size) player.x += player.speed;
+
+    // Move Rivals & Handle Theft
+    rivals.forEach(r => {
+        r.x += r.dx * r.speed;
+        r.y += r.dy * r.speed;
+        if(r.x <= 0 || r.x >= canvas.width - r.size) r.dx *= -1;
+        if(r.y <= 0 || r.y >= canvas.height - r.size) r.dy *= -1;
+
+        // Collision: Rival touches Player
+        if(checkCollision(player, r)) {
+            if(trophy.holder === 'player') {
+                trophy.holder = r;
+                reputation -= 50;
+            }
+        }
+    });
+
+    // Handle Trophy Logic
+    if(!trophy.holder) {
+        if(checkCollision(player, {x: trophy.x, y: trophy.y, size: 20})) trophy.holder = 'player';
+    } else if (trophy.holder === 'player') {
+        cash += 0.2 * multiplier;
+        reputation += 0.05;
+    } else {
+        // A Rival is holding it
+        trophy.x = trophy.holder.x;
+        trophy.y = trophy.holder.y;
+        // Player touches rival to steal back
+        if(checkCollision(player, trophy.holder)) trophy.holder = 'player';
+    }
+
+    // Collect Items
+    items.forEach((it, idx) => {
+        if(checkCollision(player, {x: it.x, y: it.y, size: 20})) {
+            cash += it.val * multiplier;
+            items.splice(idx, 1);
+            spawnItem();
+        }
+    });
+
+    updateUI();
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Draw Items
+    items.forEach(it => {
+        ctx.font = "20px Arial";
+        ctx.fillText(it.icon, it.x, it.y);
+    });
+
+    // Draw Rivals
+    rivals.forEach(r => {
+        ctx.fillStyle = r.color;
+        ctx.fillRect(r.x, r.y, r.size, r.size);
+        ctx.fillStyle = "white";
+        ctx.font = "12px Arial Black";
+        ctx.fillText(r.label, r.x + 2, r.y + 18);
+    });
+
+    // Draw Player
+    ctx.fillStyle = player.color;
+    ctx.fillRect(player.x, player.y, player.size, player.size);
+    ctx.fillStyle = "white";
+    ctx.fillText(player.label, player.x + 7, player.y + 18);
+
+    // Draw Trophy
+    if(trophy.holder === 'player') {
+        ctx.fillText("🏆", player.x + 5, player.y - 10);
+    } else if (trophy.holder && trophy.holder !== 'player') {
+        ctx.fillText("🏆", trophy.holder.x + 5, trophy.holder.y - 10);
+    } else {
+        ctx.fillText("🏆", trophy.x, trophy.y);
+    }
+}
+
+// --- HELPERS ---
+function spawnItem() {
+    const data = [{i:'⭐', v:20}, {i:'🎤', v:50}, {i:'🥤', v:10}];
+    const choice = data[Math.floor(Math.random()*data.length)];
+    items.push({ x: Math.random()*(canvas.width-30), y: Math.random()*(canvas.height-30), icon: choice.i, val: choice.v });
+}
+
+function checkCollision(a, b) {
+    return a.x < b.x + (b.size || 20) && a.x + a.size > b.x && a.y < b.y + (b.size || 20) && a.y + a.size > b.y;
+}
+
+function updateUI() {
+    document.getElementById("cash").innerText = Math.floor(cash);
+    document.getElementById("rep").innerText = Math.floor(reputation);
+    document.getElementById("mult").innerText = multiplier.toFixed(1);
+}
+
+function toggleShop() {
+    if(gameState === "PLAYING") {
+        gameState = "SHOP";
+        document.getElementById("shop-screen").classList.remove("hidden");
+    } else if(gameState === "SHOP") {
+        gameState = "PLAYING";
+        document.getElementById("shop-screen").classList.add("hidden");
+        requestAnimationFrame(gameLoop);
+    }
+}
+
+function buyUpgrade(type) {
+    if(type === 'speed' && cash >= 100) {
+        cash -= 100; player.speed += 1;
+    } else if(type === 'mult' && cash >= 250) {
+        cash -= 250; multiplier += 1;
+    }
+}
+
+function gameLoop() {
+    if(gameState !== "PLAYING") return;
+    update();
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+// Controls
+window.addEventListener("keydown", e => {
+    keys[e.code] = true;
+    if(e.code === "KeyP") toggleShop();
+});
+window.addEventListener("keyup", e => keys[e.code] = false);
+
+</script>
+</body>
+</html>
